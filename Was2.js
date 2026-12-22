@@ -36,6 +36,7 @@ $$('nav button').forEach(b => b.onclick = () => go(b.dataset.v));
 async function loadAll() {
   try {
     D = await api('dashboard', { today: today() }); P = D.all;
+    try { localStorage.kCache = JSON.stringify({ day: today(), D }); } catch {}
     applyName();
     draw();
   } catch (e) { toast(e.message, 1); }
@@ -69,7 +70,8 @@ function drawStock() {
   }).join('') || '<p class="muted">No products yet. Tap “+ Add product”.</p>';
   addPhotos();
 }
-$('#q').oninput = drawStock;
+let qT;
+$('#q').oninput = () => { clearTimeout(qT); qT = setTimeout(drawStock, 150); };
 $('#addProd').onclick = () => openProd();
 $('#plistBox').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -77,7 +79,8 @@ $('#plistBox').onclick = async e => {
   if (b.dataset.a === 'edit') openProd(p);
   if (b.dataset.a === 'buy') { go('buy'); const f = $('#fBuy'); f.elements.product.value = p.name; f.elements.price.value = p.buy; prev(f); }
   if (b.dataset.a === 'del' && confirm(`Delete "${p.name}"? Past sales stay in your records.`)) {
-    try { await api('deleteProduct', { id: p.id }); toast('Deleted'); loadAll(); } catch (x) { toast(x.message, 1); }
+    const row = b.closest('.item'); row.classList.add('bye');
+    try { await api('deleteProduct', { id: p.id }); toast('Deleted'); loadAll(); } catch (x) { row.classList.remove('bye'); toast(x.message, 1); }
   }
 };
 function openProd(p) {
@@ -150,7 +153,8 @@ async function report() {
 $('#rDate').onchange = report;
 $('#rBox').onclick = async e => {
   const b = e.target.closest('button[data-k]'); if (!b || !confirm('Delete this entry? Stock will be corrected.')) return;
-  try { await api('deleteEntry', { kind: b.dataset.k, id: b.dataset.id }); toast('Deleted'); report(); loadAll(); } catch (x) { toast(x.message, 1); }
+  const row = b.closest('.item'); row.classList.add('bye');
+  try { await api('deleteEntry', { kind: b.dataset.k, id: b.dataset.id }); toast('Deleted'); report(); loadAll(); } catch (x) { row.classList.remove('bye'); toast(x.message, 1); }
 };
 
 /* ---------- Excel downloads ---------- */
@@ -162,6 +166,11 @@ async function exportXl(kind) {
     const [y, m] = d.split('-'); from = `${y}-${m}-01`; to = `${y}-${m}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
     name = (kind === 'pl' ? 'ProfitLoss_' : 'Monthly_') + `${y}-${m}`;
   }
+  if (typeof XLSX === 'undefined') await new Promise(done => {
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+    s.onload = s.onerror = done; document.head.append(s);
+  });
   if (typeof XLSX === 'undefined') return toast('Excel tool did not load. Check internet and reload.', 1);
   const wb = XLSX.utils.book_new(), add = (n, rows) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), n);
   try {
@@ -193,6 +202,7 @@ $('#gear').onclick = () => { $('#fCfg').elements.url.value = cfg.url; $('#fCfg')
 $('#cCancel').onclick = () => $('#dCfg').close();
 $('#fCfg').onsubmit = e => {
   e.preventDefault();
+  localStorage.removeItem('kCache');
   cfg.url = e.target.elements.url.value.trim(); cfg.token = e.target.elements.token.value.trim();
   localStorage.kUrl = cfg.url; localStorage.kToken = cfg.token;
   $('#dCfg').close(); loadAll();
@@ -205,20 +215,6 @@ function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } c
 function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { alert('Phone storage is full'); } }
 function key(x) { return String(x || '').trim().toLowerCase(); }
 
-/* design */
-document.head.insertAdjacentHTML('beforeend', `<style>
-body{background:linear-gradient(160deg,#c9f0d3,#f4fbf5 50%,#ffedbb) fixed;color:#10301c}
-header,nav,form,#chart,#cards>*,#plistBox>*,#rBox .card{background:rgba(255,255,255,.7);border:1px solid #fff;box-shadow:0 6px 18px rgba(20,90,45,.12);color:#10301c}
-form,#chart,#cards>*,#plistBox>*{border-radius:16px}
-.view:not(.hide){animation:up .4s ease}
-@keyframes up{from{opacity:0;transform:translateY(16px)}}
-.pimg{width:52px;height:52px;object-fit:cover;border-radius:12px;margin-right:10px}
-#lock{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#1b7f3b,#a8e6b8)}
-#lock form{background:#fff;width:85%;max-width:340px;padding:20px}
-#lock input,#lock button{display:block;width:100%;box-sizing:border-box;padding:12px;margin:8px 0;font-size:16px}
-#lock button{background:#1b7f3b;color:#fff;border:0;border-radius:10px}
-</style>`);
-
 /* store name */
 function applyName() {
   const n = load('kName', '') || D?.settings?.StoreName || 'MY KIRANA STORE';
@@ -227,7 +223,7 @@ function applyName() {
 $('#fCfg').insertAdjacentHTML('beforeend', '<label>Store name<input id="sName"></label><button type="button" class="ghost" id="sSave">Save name</button><button type="button" class="ghost" id="lockNow">Log out</button>');
 $('#sName').value = load('kName', '');
 $('#sSave').onclick = () => { store('kName', $('#sName').value.trim()); applyName(); $('#dCfg').close(); toast('Store name saved'); };
-$('#lockNow').onclick = () => { localStorage.removeItem('kIn'); location.reload(); };
+$('#lockNow').onclick = () => { localStorage.removeItem('kIn'); localStorage.removeItem('kCache'); location.reload(); };
 applyName();
 
 /* product photos (kept on this phone) */
@@ -262,8 +258,8 @@ function showLock() {
   const d = document.createElement('div'); d.id = 'lock';
   d.innerHTML = `<form><h2>Log in</h2><p>OTP will be sent to the shop email.</p>
   <button type="button" id="send">Send OTP</button>
-  <input name="otp" inputmode="numeric" maxlength="6" placeholder="6-digit OTP" required>
-  <p class="err" role="status"></p><button>Verify and log in</button></form>`;
+  <div class="otp"><input name="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" aria-label="6-digit OTP" required>${[0, 1, 2, 3, 4, 5].map(i => `<span style="--i:${i}" aria-hidden="true"></span>`).join('')}</div>
+  <p class="err" role="status"></p><button id="ver">Verify and log in</button></form>`;
   document.body.append(d);
   const msg = t => d.querySelector('.err').textContent = t;
   async function run(data, btn) {
@@ -272,15 +268,64 @@ function showLock() {
     catch (err) { msg('Could not connect: ' + err.message); return false; }
     finally { btn.disabled = false; }
   }
-  d.querySelector('#send').onclick = e => run({ action: 'send' }, e.target);
-  d.querySelector('form').onsubmit = async e => {
+  const form = d.querySelector('form'), box = d.querySelector('.otp'), inp = box.querySelector('input'),
+    cells = [...box.querySelectorAll('span')], ver = d.querySelector('#ver');
+  let busy = false;
+  const paint = () => cells.forEach((c, i) => {
+    c.textContent = inp.value[i] || '';
+    c.classList.toggle('full', i < inp.value.length);
+    c.classList.toggle('cur', i === Math.min(inp.value.length, 5));
+  });
+  inp.oninput = () => {
+    inp.value = inp.value.replace(/\D/g, '').slice(0, 6);
+    box.classList.remove('bad'); paint();
+    if (inp.value.length === 6) form.requestSubmit(ver);
+  };
+  paint();
+  d.querySelector('#send').onclick = async e => { if (await run({ action: 'send' }, e.target)) inp.focus(); };
+  form.onsubmit = async e => {
     e.preventDefault();
-    if (await run({ action: 'verify', otp: e.target.elements.otp.value }, e.submitter)) {
-      store('kIn', Date.now() + 12 * 3600 * 1000); d.remove();
+    if (busy) return;
+    busy = true; inp.readOnly = true; box.classList.remove('bad'); box.classList.add('wait');
+    const ok = await run({ action: 'verify', otp: inp.value }, ver);
+    box.classList.remove('wait');
+    if (ok) {
+      box.classList.add('good'); inp.blur(); store('kIn', Date.now() + 12 * 3600 * 1000);
+      setTimeout(() => d.remove(), 1000);
+      return;
     }
+    box.classList.add('bad'); busy = false; inp.readOnly = false;
+    setTimeout(() => { inp.value = ''; box.classList.remove('bad'); paint(); inp.focus(); }, 700);
   };
 }
 if (!(load('kIn', 0) > Date.now())) showLock();
 
 /* start */
+const cache = load('kCache', null);
+if (cfg.token && cache?.day === today()) { D = cache.D; P = D.all; applyName(); draw(); }
 if (cfg.token) loadAll(); else toast('Tap ⚙️ and enter your secret token');
+
+/* glass nav icons */
+const ICONS = {
+  home: 'M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10',
+  sell: 'M7 4h11M7 9h11M7 4c9 0 9 10 0 10l8 7',
+  buy: 'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8',
+  stock: 'M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6',
+  exp: 'M3 6h18v13H3zM3 10h18M16 15h2',
+  rep: 'M4 20h16M7 20v-7M12 20V5M17 20v-10'
+};
+$$('nav button').forEach(b => b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[b.dataset.v]}"/></svg><small>${b.querySelector('small').textContent}</small>`);
+
+/* dark + glow toggle */
+$('#gear').insertAdjacentHTML('beforebegin', '<button id="theme" type="button" aria-label="Dark mode"></button>');
+function setTheme(dark) {
+  document.documentElement.classList.toggle('dark', dark);
+  $('#theme').textContent = dark ? '☀️' : '🌙';
+}
+setTheme(load('kTheme', false));
+$('#theme').onclick = e => {
+  const dark = !document.documentElement.classList.contains('dark'), r = e.currentTarget.getBoundingClientRect(), s = document.documentElement.style;
+  s.setProperty('--x', r.x + r.width / 2 + 'px'); s.setProperty('--y', r.y + r.height / 2 + 'px');
+  store('kTheme', dark);
+  document.startViewTransition ? document.startViewTransition(() => setTheme(dark)) : setTheme(dark);
+};
