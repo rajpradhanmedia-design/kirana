@@ -1,136 +1,286 @@
-/* MY KIRANA STORE add-on. Load AFTER Was2.js */
-(() => {
-const $ = s => document.querySelector(s);
-const get = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
-const set = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; }
-  catch { alert('Phone storage is full. Remove some product photos.'); return false; } };
-const key = s => (s || '').trim().toLowerCase();
+'use strict';
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const CATS = ['Rice & Atta', 'Pulses', 'Oil & Ghee', 'Spices', 'Sugar & Salt', 'Tea & Coffee', 'Snacks & Biscuits', 'Beverages', 'Dairy', 'Personal Care', 'Cleaning', 'Other'];
+const EXPC = ['Rent', 'Salary', 'Electricity', 'Transport', 'Packaging', 'Repairs', 'Tea & Snacks', 'Other'];
+let cfg = { url: localStorage.kUrl || 'https://script.google.com/macros/s/AKfycbzs9TDrn7GL-_Z5W1V2buKdGh_WxiKxTIt-8O7hYmM22W7vBDuRpnhazkvkprHahH9Qcw/exec', token: localStorage.kToken || '' }, D = null, P = [];
 
-/* ---------- Glass look + scroll animation ---------- */
+const today = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const addDays = (s, n) => { const d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const money = n => '₹' + (Math.round((+n || 0) * 100) / 100).toLocaleString('en-IN');
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const prod = n => P.find(p => p.name.toLowerCase() === String(n).trim().toLowerCase());
+const need = p => { if (!p) throw new Error('Pick the product from the list'); return p; };
+
+function toast(m, bad) {
+  const t = $('#toast'); t.textContent = m; t.className = 'show' + (bad ? ' bad' : '');
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.className = '', 3500);
+}
+async function api(action, data = {}) {
+  if (!cfg.url) { $('#dCfg').showModal(); throw new Error('Connect your Google Sheet first'); }
+  const r = await fetch(cfg.url, { method: 'POST', body: JSON.stringify({ token: cfg.token, action, data }) });
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error);
+  return j.data;
+}
+
+/* ---------- navigation ---------- */
+function go(v) {
+  $$('.view').forEach(x => x.classList.toggle('hide', x.id !== v));
+  $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  if (v === 'rep') report();
+  scrollTo(0, 0);
+}
+$$('nav button').forEach(b => b.onclick = () => go(b.dataset.v));
+
+/* ---------- load + draw dashboard ---------- */
+async function loadAll() {
+  try {
+    D = await api('dashboard', { today: today() }); P = D.all;
+    applyName();
+    draw();
+  } catch (e) { toast(e.message, 1); }
+}
+function draw() {
+  const c = ([l, v, s = '', k = '']) => `<div class="card ${k}"><small>${l}</small><b>${v}</b><small>${s}</small></div>`;
+  $('#cards').innerHTML = [
+    ["Today's Sales", money(D.todaySales)], ["Today's Profit", money(D.todayProfit)],
+    ['Expenses Today', money(D.todayExpenses), 'This month ' + money(D.monthExpenses)],
+    ['Total Products', D.products], ['Stock Value', money(D.stockValue)],
+    ['Low Stock', D.low.length, '', D.low.length ? 'warn' : ''], ['Out of Stock', D.out.length, '', D.out.length ? 'bad' : ''],
+    ['Monthly Sales', money(D.monthSales)], ['Monthly Profit', money(D.monthProfit)]
+  ].map(c).join('');
+  const mx = Math.max(1, ...D.chart.map(d => d.sales));
+  $('#chart').innerHTML = D.chart.map(d => `<div class="day"><div class="bars"><i style="height:${d.sales / mx * 100}%"></i><b style="height:${Math.max(0, d.profit) / mx * 100}%"></b></div><small>${d.date.slice(8)}/${d.date.slice(5, 7)}</small></div>`).join('') || '<p class="muted">Charts appear after your first sale.</p>';
+  const ex = P.filter(p => p.exp && p.exp <= addDays(today(), 30));
+  const al = (t, a, f) => a.length ? `<div class="alert"><b>${t}</b>${a.map(p => `<div>${esc(p.name)} ${f(p)}</div>`).join('')}</div>` : '';
+  $('#alerts').innerHTML = al('🔴 Out of stock', D.out, () => '') + al('🟠 Low stock', D.low, p => `– ${p.stock} left (alert at ${p.min})`) + al('⏰ Expiring within 30 days', ex, p => '– ' + p.exp);
+  $('#plist').innerHTML = P.map(p => `<option value="${esc(p.name)}">`).join('');
+  $('#eSum').textContent = `Today ${money(D.todayExpenses)} · This month ${money(D.monthExpenses)}`;
+  drawStock();
+}
+
+/* ---------- products ---------- */
+function drawStock() {
+  const q = $('#q').value.trim().toLowerCase();
+  $('#plistBox').innerHTML = P.filter(p => !q || (p.name + ' ' + p.cat).toLowerCase().includes(q)).map(p => {
+    const st = p.stock <= 0 ? ['Out', 'bad'] : p.stock <= p.min ? ['Low', 'warn'] : ['OK', 'ok'];
+    return `<div class="item"><div><b>${esc(p.name)}</b> <span class="tag ${st[1]}">${st[0]}</span><br><small>${esc(p.cat)} · Stock <b>${p.stock}</b> · Buy ${money(p.buy)} · Sell ${money(p.sell)}${p.exp ? ' · Exp ' + p.exp : ''}</small></div>
+      <div class="acts"><button data-a="buy" data-id="${p.id}" aria-label="Add stock">➕</button><button data-a="edit" data-id="${p.id}" aria-label="Edit">✏️</button><button data-a="del" data-id="${p.id}" aria-label="Delete">🗑</button></div></div>`;
+  }).join('') || '<p class="muted">No products yet. Tap “+ Add product”.</p>';
+  addPhotos();
+}
+$('#q').oninput = drawStock;
+$('#addProd').onclick = () => openProd();
+$('#plistBox').onclick = async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const p = P.find(x => x.id === b.dataset.id); if (!p) return;
+  if (b.dataset.a === 'edit') openProd(p);
+  if (b.dataset.a === 'buy') { go('buy'); const f = $('#fBuy'); f.elements.product.value = p.name; f.elements.price.value = p.buy; prev(f); }
+  if (b.dataset.a === 'del' && confirm(`Delete "${p.name}"? Past sales stay in your records.`)) {
+    try { await api('deleteProduct', { id: p.id }); toast('Deleted'); loadAll(); } catch (x) { toast(x.message, 1); }
+  }
+};
+function openProd(p) {
+  const f = $('#fProd'); f.reset(); $('#pErr').textContent = '';
+  Object.entries({ pid: p?.id || '', pname: p?.name || '', cat: p?.cat || CATS[0], buy: p?.buy ?? '', sell: p?.sell ?? '', open: p?.open ?? '', min: p?.min ?? 5, exp: p?.exp || '' })
+    .forEach(([k, v]) => f.elements[k].value = v);
+  picked = null; oldName = key(p?.name); preview(imgs[oldName]);
+  $('#dProd').showModal();
+}
+$('#pCancel').onclick = () => $('#dProd').close();
+$('#fProd').onsubmit = async e => {
+  e.preventDefault();
+  const v = Object.fromEntries(new FormData(e.target)), b = e.target.querySelector('.big'); b.disabled = true;
+  try {
+    await api('saveProduct', { id: v.pid, name: v.pname, cat: v.cat, buy: +v.buy, sell: +v.sell, open: +v.open || 0, min: +v.min || 0, exp: v.exp });
+    const pic = picked || imgs[oldName];
+    if (pic) { imgs[key(v.pname)] = pic; store('kImgs', imgs); }
+    $('#dProd').close(); toast('Product saved ✔'); loadAll();
+  } catch (x) { $('#pErr').textContent = x.message; }
+  b.disabled = false;
+};
+
+/* ---------- sale / purchase / expense forms ---------- */
+function prev(f) {
+  const p = prod(f.elements.product?.value || ''), q = +f.elements.qty?.value || 0, pr = +f.elements.price?.value || 0;
+  if (f.querySelector('.hint')) f.querySelector('.hint').textContent = p ? `In stock: ${p.stock} · Cost ${money(p.buy)}` : '';
+  if (f.querySelector('.total')) f.querySelector('.total').textContent = q && pr ? `Total ${money(q * pr)}` + (f.id === 'fSale' && p ? ` · Profit ${money((pr - p.buy) * q)}` : '') : '';
+}
+['fSale', 'fBuy'].forEach(id => {
+  const f = $('#' + id);
+  f.oninput = e => {
+    if (e.target.name === 'product') { const p = prod(e.target.value); if (p) f.elements.price.value = id === 'fSale' ? p.sell : p.buy; }
+    prev(f);
+  };
+});
+function resetForm(f) { f.reset(); f.querySelectorAll('[type=date]').forEach(i => i.value = today()); f.querySelectorAll('.hint,.total').forEach(x => x.textContent = ''); }
+async function save(e, action, build) { // the same id is re-sent on retry, so double taps never create duplicates
+  e.preventDefault();
+  const f = e.target, b = f.querySelector('.big'); b.disabled = true;
+  try {
+    const data = build(Object.fromEntries(new FormData(f)));
+    f.dataset.id = f.dataset.id || 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const r = await api(action, { ...data, id: f.dataset.id });
+    delete f.dataset.id; resetForm(f); toast(r && r.dup ? 'Already saved ✔' : 'Saved ✔'); loadAll();
+  } catch (x) { toast(x.message, 1); }
+  b.disabled = false;
+}
+$('#fSale').onsubmit = e => save(e, 'addSale', v => ({ pid: need(prod(v.product)).id, date: v.date, qty: +v.qty, price: +v.price, pay: v.pay }));
+$('#fBuy').onsubmit = e => save(e, 'addPurchase', v => ({ pid: need(prod(v.product)).id, date: v.date, supplier: v.supplier, qty: +v.qty, price: +v.price }));
+$('#fExp').onsubmit = e => save(e, 'addExpense', v => ({ date: v.date, cat: v.cat, desc: v.desc, amount: +v.amount }));
+
+/* ---------- date-wise report ---------- */
+let R = null;
+async function report() {
+  const d = $('#rDate').value || today(); $('#rDate').value = d;
+  $('#rBox').innerHTML = '<p class="muted">Loading…</p>';
+  try { R = await api('report', { from: d, to: d }); } catch (e) { $('#rBox').innerHTML = ''; return toast(e.message, 1); }
+  const t = R.days[0] || { sales: 0, purchases: 0, expenses: 0, profit: 0 }, sold = {};
+  R.sales.forEach(s => { const o = sold[s.name] ||= { q: 0, t: 0 }; o.q += s.qty; o.t += s.total; });
+  const ent = (k, a, f) => a.map(x => `<div class="item"><div>${f(x)}</div><div class="acts"><button data-k="${k}" data-id="${x.id}" aria-label="Delete">🗑</button></div></div>`).join('') || '<p class="muted">None</p>';
+  $('#rBox').innerHTML = `<div class="grid">
+    <div class="card"><small>Total Sales</small><b>${money(t.sales)}</b></div><div class="card"><small>Total Purchases</small><b>${money(t.purchases)}</b></div>
+    <div class="card"><small>Total Expenses</small><b>${money(t.expenses)}</b></div><div class="card"><small>Total Profit</small><b>${money(t.profit)}</b></div></div>
+    <h3>Products sold</h3>${Object.entries(sold).map(([n, o]) => `<div class="item"><div><b>${esc(n)}</b></div><div>${o.q} · ${money(o.t)}</div></div>`).join('') || '<p class="muted">Nothing sold</p>'}
+    <h3>Sales entries</h3>${ent('sale', R.sales, x => `${esc(x.name)} × ${x.qty}<br><small>${money(x.total)} · profit ${money(x.profit)} · ${esc(x.pay)}</small>`)}
+    <h3>Purchases</h3>${ent('purchase', R.buys, x => `${esc(x.name)} × ${x.qty}<br><small>${money(x.total)} · ${esc(x.supplier || '')}</small>`)}
+    <h3>Expenses</h3>${ent('expense', R.exps, x => `${esc(x.cat)} ${money(x.amount)}<br><small>${esc(x.desc || '')}</small>`)}
+    <h3>Remaining stock at end of day</h3>${R.stock.map(s => `<div class="item"><div>${esc(s.name)}</div><div><b>${s.at}</b></div></div>`).join('') || '<p class="muted">No products</p>'}`;
+}
+$('#rDate').onchange = report;
+$('#rBox').onclick = async e => {
+  const b = e.target.closest('button[data-k]'); if (!b || !confirm('Delete this entry? Stock will be corrected.')) return;
+  try { await api('deleteEntry', { kind: b.dataset.k, id: b.dataset.id }); toast('Deleted'); report(); loadAll(); } catch (x) { toast(x.message, 1); }
+};
+
+/* ---------- Excel downloads ---------- */
+$$('.dl button').forEach(b => b.onclick = () => exportXl(b.dataset.x));
+async function exportXl(kind) {
+  const d = $('#rDate').value || today(); let from = d, to = d, name = 'Daily_' + d;
+  if (kind === 'week') { from = addDays(d, -6); name = `Weekly_${from}_to_${d}`; }
+  if (kind === 'month' || kind === 'pl') {
+    const [y, m] = d.split('-'); from = `${y}-${m}-01`; to = `${y}-${m}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+    name = (kind === 'pl' ? 'ProfitLoss_' : 'Monthly_') + `${y}-${m}`;
+  }
+  if (typeof XLSX === 'undefined') return toast('Excel tool did not load. Check internet and reload.', 1);
+  const wb = XLSX.utils.book_new(), add = (n, rows) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), n);
+  try {
+    if (kind === 'stock') {
+      name = 'Stock_' + today();
+      add('Stock', [['Product', 'Category', 'Stock', 'Alert at', 'Purchase price', 'Selling price', 'Stock value', 'Expiry'],
+        ...P.map(p => [p.name, p.cat, p.stock, p.min, p.buy, p.sell, p.stock * p.buy, p.exp])]);
+    } else {
+      const r = await api('report', { from, to }), sum = k => r.days.reduce((a, x) => a + x[k], 0);
+      if (kind === 'pl') {
+        const cat = {}; r.exps.forEach(x => cat[x.cat] = (cat[x.cat] || 0) + x.amount);
+        add('Profit & Loss', [['Profit & Loss', from + ' to ' + to], ['Sales', sum('sales')], ['Cost of goods sold', sum('sales') - sum('gross')], ['Gross profit', sum('gross')], [],
+          ['Expenses'], ...Object.entries(cat), ['Total expenses', sum('expenses')], [], ['NET PROFIT', sum('profit')]]);
+      } else {
+        add('Summary', [['Date', 'Sales', 'Purchases', 'Expenses', 'Gross Profit', 'Profit'], ...r.days.map(x => [x.date, x.sales, x.purchases, x.expenses, x.gross, x.profit]),
+          ['TOTAL', sum('sales'), sum('purchases'), sum('expenses'), sum('gross'), sum('profit')]]);
+        add('Sales', [['Date', 'Product', 'Qty', 'Price', 'Total', 'Profit', 'Payment'], ...r.sales.map(x => [x.date, x.name, x.qty, x.price, x.total, x.profit, x.pay])]);
+        add('Purchases', [['Date', 'Product', 'Supplier', 'Qty', 'Price', 'Total'], ...r.buys.map(x => [x.date, x.name, x.supplier, x.qty, x.price, x.total])]);
+        add('Expenses', [['Date', 'Category', 'Description', 'Amount'], ...r.exps.map(x => [x.date, x.cat, x.desc, x.amount])]);
+        add('Stock on ' + to, [['Product', 'Category', 'Stock', 'Alert at'], ...r.stock.map(s => [s.name, s.cat, s.at, s.min])]);
+      }
+    }
+    XLSX.writeFile(wb, name + '.xlsx');
+  } catch (e) { toast(e.message, 1); }
+}
+
+/* ---------- settings + start ---------- */
+$('#gear').onclick = () => { $('#fCfg').elements.url.value = cfg.url; $('#fCfg').elements.token.value = cfg.token; $('#dCfg').showModal(); };
+$('#cCancel').onclick = () => $('#dCfg').close();
+$('#fCfg').onsubmit = e => {
+  e.preventDefault();
+  cfg.url = e.target.elements.url.value.trim(); cfg.token = e.target.elements.token.value.trim();
+  localStorage.kUrl = cfg.url; localStorage.kToken = cfg.token;
+  $('#dCfg').close(); loadAll();
+};
+$$('select[name=cat]').forEach(s => (s.closest('#fExp') ? EXPC : CATS).forEach(c => s.add(new Option(c, c))));
+$$('input[type=date]').forEach(i => { if (!i.closest('#fProd')) i.value = today(); });
+
+/* ================= ADD-ONS ================= */
+function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }
+function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { alert('Phone storage is full'); } }
+function key(x) { return String(x || '').trim().toLowerCase(); }
+
+/* design */
 document.head.insertAdjacentHTML('beforeend', `<style>
-body{background:radial-gradient(circle at 10% 10%,#a8e6b8,transparent 45%),radial-gradient(circle at 90% 55%,#ffe29a,transparent 40%),#eef8f0 fixed!important;color:#10301c}
-header,nav,form,#chart,#cards>*,#plistBox>*,#rBox>*,dialog{background:rgba(255,255,255,.55)!important;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.8)!important;box-shadow:0 8px 24px rgba(20,90,45,.12)}
-header{color:#10301c!important}
-form,#chart,#cards>*,#plistBox>*,dialog{border-radius:18px!important}
-dialog form{box-shadow:none;border:0!important;background:none!important}
-dialog{background:rgba(255,255,255,.88)!important;color:#10301c}
-input,select{background:rgba(255,255,255,.85)!important;color:#10301c;border-radius:10px!important}
-.rv{opacity:0;transform:translateY(18px) scale(.98)}
-.rv,.in{transition:opacity .45s,transform .45s}
-.rv.in{opacity:1;transform:none}
-.pimg{width:52px;height:52px;object-fit:cover;border-radius:12px;margin-right:10px;vertical-align:middle}
-#lock{width:min(92vw,360px);padding:20px;box-sizing:border-box}
-#lock::backdrop{background:linear-gradient(160deg,#1b7f3b,#a8e6b8)}
-#lock input,#lock button{width:100%;box-sizing:border-box;padding:12px;margin:6px 0;font-size:16px}
-.main{background:#1b7f3b;color:#fff;border:0;border-radius:12px}
-@media(prefers-reduced-motion:reduce){.rv{opacity:1;transform:none;transition:none}}
+body{background:linear-gradient(160deg,#c9f0d3,#f4fbf5 50%,#ffedbb) fixed;color:#10301c}
+header,nav,form,#chart,#cards>*,#plistBox>*,#rBox .card{background:rgba(255,255,255,.7);border:1px solid #fff;box-shadow:0 6px 18px rgba(20,90,45,.12);color:#10301c}
+form,#chart,#cards>*,#plistBox>*{border-radius:16px}
+.view:not(.hide){animation:up .4s ease}
+@keyframes up{from{opacity:0;transform:translateY(16px)}}
+.pimg{width:52px;height:52px;object-fit:cover;border-radius:12px;margin-right:10px}
+#lock{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#1b7f3b,#a8e6b8)}
+#lock form{background:#fff;width:85%;max-width:340px;padding:20px}
+#lock input,#lock button{display:block;width:100%;box-sizing:border-box;padding:12px;margin:8px 0;font-size:16px}
+#lock button{background:#1b7f3b;color:#fff;border:0;border-radius:10px}
 </style>`);
 
-const io = new IntersectionObserver(list => list.forEach(e => {
-  if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
-}));
-const reveal = () => document.querySelectorAll('#cards>*,#chart,#plistBox>*,#rBox>*,.view form')
-  .forEach(el => { if (!el.classList.contains('rv')) { el.classList.add('rv'); io.observe(el); } });
-
-/* ---------- Custom store name ---------- */
-const storeName = () => get('kName', 'MY KIRANA STORE');
+/* store name */
 function applyName() {
-  const h = $('#store'), t = '🛒 ' + storeName();
-  if (h.textContent !== t) h.textContent = t;
-  document.title = storeName();
+  const n = load('kName', '') || D?.settings?.StoreName || 'MY KIRANA STORE';
+  $('#store').textContent = '🛒 ' + n; document.title = n;
 }
-new MutationObserver(applyName).observe($('#store'), { childList: true, characterData: true, subtree: true });
-$('#fCfg').insertAdjacentHTML('afterend',
-  '<div style="padding:12px"><label>Store name<input id="sName"></label><button type="button" class="ghost" id="sSave">Save name</button><button type="button" class="ghost" id="lockNow">Log out</button></div>');
-$('#sName').value = storeName();
-$('#sSave').onclick = () => { set('kName', $('#sName').value.trim() || 'MY KIRANA STORE'); applyName(); alert('Store name saved'); };
+$('#fCfg').insertAdjacentHTML('beforeend', '<label>Store name<input id="sName"></label><button type="button" class="ghost" id="sSave">Save name</button><button type="button" class="ghost" id="lockNow">Log out</button>');
+$('#sName').value = load('kName', '');
+$('#sSave').onclick = () => { store('kName', $('#sName').value.trim()); applyName(); $('#dCfg').close(); toast('Store name saved'); };
 $('#lockNow').onclick = () => { localStorage.removeItem('kIn'); location.reload(); };
+applyName();
 
-/* ---------- Product photos (kept on this phone) ---------- */
-const imgs = get('kImgs', {});
-let picked = null, oldName = '';
-$('#fProd h2').insertAdjacentHTML('afterend',
-  '<label>Product photo<input type="file" id="pFile" accept="image/*"></label><img id="pPrev" class="pimg" alt="" hidden>');
-const preview = src => { $('#pPrev').hidden = !src; if (src) $('#pPrev').src = src; };
+/* product photos (kept on this phone) */
+var imgs = load('kImgs', {}), picked = null, oldName = '';
+$('#fProd h2').insertAdjacentHTML('afterend', '<label>Product photo<input type="file" id="pFile" accept="image/*"></label><img id="pPrev" class="pimg" alt="" hidden>');
+function preview(src) { $('#pFile').value = ''; $('#pPrev').hidden = !src; if (src) $('#pPrev').src = src; }
 $('#pFile').onchange = e => {
   const f = e.target.files[0]; if (!f) return;
   const im = new Image();
   im.onload = () => {
-    const c = document.createElement('canvas'), s = Math.min(im.width, im.height);
+    const c = document.createElement('canvas'), m = Math.min(im.width, im.height);
     c.width = c.height = 200;
-    c.getContext('2d').drawImage(im, (im.width - s) / 2, (im.height - s) / 2, s, s, 0, 0, 200, 200);
-    preview(picked = c.toDataURL('image/jpeg', .7));
+    c.getContext('2d').drawImage(im, (im.width - m) / 2, (im.height - m) / 2, m, m, 0, 0, 200, 200);
+    picked = c.toDataURL('image/jpeg', .7); $('#pPrev').src = picked; $('#pPrev').hidden = false;
     URL.revokeObjectURL(im.src);
   };
   im.src = URL.createObjectURL(f);
 };
-new MutationObserver(() => setTimeout(() => {
-  if (!$('#dProd').open) return;
-  picked = null; $('#pFile').value = '';
-  oldName = key($('#fProd [name=pname]').value);
-  preview(imgs[oldName]);
-})).observe($('#dProd'), { attributes: true, attributeFilter: ['open'] });
-$('#fProd').addEventListener('submit', () => {
-  const n = key($('#fProd [name=pname]').value), pic = picked || imgs[oldName];
-  if (!n || !pic) return;
-  imgs[n] = pic;
-  set('kImgs', imgs); decorate();
-}, true);
-
-function decorate() {
-  const names = Object.keys(imgs).sort((a, b) => b.length - a.length);
-  document.querySelectorAll('#plistBox>*').forEach(row => {
-    const n = names.find(x => row.textContent.toLowerCase().includes(x));
-    if (!n) return;
-    let im = row.querySelector('.pimg');
-    if (!im) { im = new Image(); im.className = 'pimg'; im.alt = ''; row.prepend(im); }
-    if (im.getAttribute('src') !== imgs[n]) im.src = imgs[n];
+function addPhotos() {
+  $$('#plistBox .item').forEach(row => {
+    const src = imgs[key(row.querySelector('b').textContent)];
+    if (src) row.insertAdjacentHTML('afterbegin', `<img class="pimg" alt="" src="${src}">`);
   });
 }
-document.querySelectorAll('input[name=product]').forEach(inp => {
-  const im = new Image(); im.className = 'pimg'; im.alt = ''; im.hidden = true;
-  inp.closest('label').after(im);
-  inp.addEventListener('input', () => { const p = imgs[key(inp.value)]; im.hidden = !p; if (p) im.src = p; });
-  inp.form.addEventListener('reset', () => im.hidden = true);
-});
 
-let queued = false;
-new MutationObserver(() => {
-  if (queued) return; queued = true;
-  requestAnimationFrame(() => { queued = false; decorate(); reveal(); });
-}).observe($('main'), { childList: true, subtree: true });
-applyName(); decorate(); reveal();
-
-/* ---------- Email OTP login ---------- */
-async function api(data) {
-  const r = await fetch(window.OTP_URL, { method: 'POST', body: JSON.stringify(data) });
+/* email OTP login */
+async function otpApi(data) {
+  const r = await fetch('https://script.google.com/macros/s/AKfycbyLlv9Iqfj1LxGM26NJxToVMAIR1tbnCdWKOc8_7yty1MKhe1iA7PpPrw0TYYaSzx3Z/exec', { method: 'POST', body: JSON.stringify(data) });
   return r.json();
 }
 function showLock() {
-  const d = document.createElement('dialog'); d.id = 'lock';
+  const d = document.createElement('div'); d.id = 'lock';
   d.innerHTML = `<form><h2>Log in</h2><p>OTP will be sent to the shop email.</p>
-  <button type="button" class="main" id="send">Send OTP</button>
-  <input name="otp" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="6-digit OTP" required>
-  <p class="err" role="status"></p><button class="main">Verify and log in</button></form>`;
+  <button type="button" id="send">Send OTP</button>
+  <input name="otp" inputmode="numeric" maxlength="6" placeholder="6-digit OTP" required>
+  <p class="err" role="status"></p><button>Verify and log in</button></form>`;
   document.body.append(d);
-  d.addEventListener('cancel', e => e.preventDefault());
-  d.addEventListener('close', () => { if (d.isConnected) d.showModal(); });
-  d.showModal();
   const msg = t => d.querySelector('.err').textContent = t;
   async function run(data, btn) {
     btn.disabled = true; msg('Please wait...');
-    try { const r = await api(data); msg(r.msg); return r.ok; }
-    catch { msg('Could not connect. Check internet and the OTP URL.'); return false; }
+    try { const r = await otpApi(data); msg(r.msg); return r.ok; }
+    catch (err) { msg('Could not connect: ' + err.message); return false; }
     finally { btn.disabled = false; }
   }
   d.querySelector('#send').onclick = e => run({ action: 'send' }, e.target);
   d.querySelector('form').onsubmit = async e => {
     e.preventDefault();
     if (await run({ action: 'verify', otp: e.target.elements.otp.value }, e.submitter)) {
-      set('kIn', Date.now() + 12 * 3600 * 1000);
-      d.remove();
+      store('kIn', Date.now() + 12 * 3600 * 1000); d.remove();
     }
   };
 }
-if (!(get('kIn', 0) > Date.now())) setTimeout(showLock, 100);
-})();
+if (!(load('kIn', 0) > Date.now())) showLock();
+
+/* start */
+if (cfg.token) loadAll(); else toast('Tap ⚙️ and enter your secret token');
