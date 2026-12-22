@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1b7f3b">
+<title>MY KIRANA STORE</title>
+<link rel="stylesheet" href="Was.css">
+</head>
+<body>
+<header><h1 id="store">🛒 MY KIRANA STORE</h1><button id="gear" aria-label="Settings">⚙️</button></header>
+<main>
+
+<section id="home" class="view">
+  <div class="grid" id="cards"></div>
+  <h3>Last 7 days <span class="legend"><i></i>Sales <b></b>Profit</span></h3>
+  <div id="chart" class="chart"></div>
+  <div id="alerts"></div>
+</section>
+
+<section id="sell" class="view hide">
+  <h2>New Sale</h2>
+  <form id="fSale">
+    <label>Date<input type="date" name="date" required></label>
+    <label>Product<input name="product" list="plist" autocomplete="off" placeholder="Type to search" required></label>
+    <div class="hint"></div>
+    <div class="row">
+      <label>Quantity<input type="number" name="qty" step="any" min="0" inputmode="decimal" required></label>
+      <label>Selling price<input type="number" name="price" step="any" min="0" inputmode="decimal" required></label>
+    </div>
+    <label>Payment<select name="pay"><option>Cash</option><option>UPI</option><option>Card</option><option>Credit (Udhaar)</option></select></label>
+    <div class="total"></div>
+    <button class="big">Save sale</button>
+  </form>
+</section>
+
+<section id="buy" class="view hide">
+  <h2>New Purchase / Add Stock</h2>
+  <form id="fBuy">
+    <label>Date<input type="date" name="date" required></label>
+    <label>Product<input name="product" list="plist" autocomplete="off" placeholder="Type to search" required></label>
+    <div class="hint"></div>
+    <label>Supplier<input name="supplier" placeholder="Supplier name"></label>
+    <div class="row">
+      <label>Quantity<input type="number" name="qty" step="any" min="0" inputmode="decimal" required></label>
+      <label>Purchase price<input type="number" name="price" step="any" min="0" inputmode="decimal" required></label>
+    </div>
+    <div class="total"></div>
+    <button class="big">Save purchase</button>
+  </form>
+</section>
+
+<section id="stock" class="view hide">
+  <h2>Products &amp; Stock</h2>
+  <button class="big" id="addProd">+ Add product</button>
+  <input id="q" type="search" placeholder="Search products">
+  <div id="plistBox"></div>
+</section>
+
+<section id="exp" class="view hide">
+  <h2>New Expense</h2>
+  <p class="muted" id="eSum"></p>
+  <form id="fExp">
+    <label>Date<input type="date" name="date" required></label>
+    <label>Category<select name="cat"></select></label>
+    <label>Description<input name="desc" placeholder="Optional note"></label>
+    <label>Amount<input type="number" name="amount" step="any" min="0" inputmode="decimal" required></label>
+    <button class="big">Save expense</button>
+  </form>
+</section>
+
+<section id="rep" class="view hide">
+  <h2>Reports</h2>
+  <label>Select date<input type="date" id="rDate"></label>
+  <div id="rBox"></div>
+  <h3>Download Excel</h3>
+  <p class="muted">Weekly = 7 days ending on the selected date. Monthly and Profit &amp; Loss = month of the selected date.</p>
+  <div class="dl">
+    <button data-x="day">Daily</button><button data-x="week">Weekly</button><button data-x="month">Monthly</button>
+    <button data-x="stock">Full stock</button><button data-x="pl">Profit &amp; Loss</button>
+  </div>
+</section>
+
+</main>
+
+<datalist id="plist"></datalist>
+
+<nav>
+  <button data-v="home" class="on">🏠<small>Home</small></button>
+  <button data-v="sell">💰<small>Sell</small></button>
+  <button data-v="buy">📦<small>Buy</small></button>
+  <button data-v="stock">🧾<small>Stock</small></button>
+  <button data-v="exp">💸<small>Expense</small></button>
+  <button data-v="rep">📊<small>Reports</small></button>
+</nav>
+
+<dialog id="dProd">
+  <form id="fProd">
+    <h2>Product</h2>
+    <input type="hidden" name="pid">
+    <label>Name<input name="pname" required></label>
+    <label>Category<select name="cat"></select></label>
+    <div class="row">
+      <label>Purchase price<input type="number" name="buy" step="any" min="0" inputmode="decimal" required></label>
+      <label>Selling price<input type="number" name="sell" step="any" min="0" inputmode="decimal" required></label>
+    </div>
+    <div class="row">
+      <label>Opening stock<input type="number" name="open" step="any" min="0" inputmode="decimal"></label>
+      <label>Alert when stock is<input type="number" name="min" step="any" min="0" inputmode="decimal"></label>
+    </div>
+    <label>Expiry date<input type="date" name="exp"></label>
+    <p class="err" id="pErr"></p>
+    <button class="big">Save product</button>
+    <button type="button" class="ghost" id="pCancel">Cancel</button>
+  </form>
+</dialog>
+
+<dialog id="dCfg">
+  <form id="fCfg">
+    <h2>Connect to Google Sheets</h2>
+    <label>Web App URL<input name="url" placeholder="https://script.google.com/macros/s/.../exec" required></label>
+    <label>Secret token<input name="token" type="password" required></label>
+    <button class="big">Save &amp; connect</button>
+    <button type="button" class="ghost" id="cCancel">Close</button>
+  </form>
+</dialog>
+
+<div id="toast"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="Was2.js"></script>
+<script>window.OTP_URL = 'PASTE_OTP_WEB_APP_URL';</script>
+<script src="upgrade.js"></script>
+</body>
+</html>
