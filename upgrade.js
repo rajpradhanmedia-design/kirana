@@ -103,7 +103,7 @@ applyName(); decorate(); reveal();
 
 /* ---------- Email OTP login ---------- */
 async function api(data) {
-  const r = await fetch(window.OTP_URL, { method: 'POST', body: JSON.stringify(data) });
+  const r = await fetch('https://script.google.com/macros/s/AKfycbyLlv9Iqfj1LxGM26NJxToVMAIR1tbnCdWKOc8_7yty1MKhe1iA7PpPrw0TYYaSzx3Z/exec', { method: 'POST', body: JSON.stringify(data) });
   return r.json();
 }
 function showLock() {
@@ -120,7 +120,7 @@ function showLock() {
   async function run(data, btn) {
     btn.disabled = true; msg('Please wait...');
     try { const r = await api(data); msg(r.msg); return r.ok; }
-    catch { msg('Could not connect. Check internet and the OTP URL.'); return false; }
+    catch (err) { msg('Could not connect: ' + err.message); return false; }
     finally { btn.disabled = false; }
   }
   d.querySelector('#send').onclick = e => run({ action: 'send' }, e.target);
