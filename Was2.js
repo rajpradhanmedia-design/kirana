@@ -282,20 +282,57 @@ function showLock() {
     if (inp.value.length === 6) form.requestSubmit(ver);
   };
   paint();
-  d.querySelector('#send').onclick = async e => { if (await run({ action: 'send' }, e.target)) inp.focus(); };
+  const send = d.querySelector('#send');
+  box.insertAdjacentHTML('afterend', '<p id="timer" aria-live="off"></p>');
+  const timer = d.querySelector('#timer');
+  let tick;
+  function startTimer() {
+    const start = Date.now();
+    clearInterval(tick);
+    const update = () => {
+      if (!d.isConnected) return clearInterval(tick);
+      const gone = Math.floor((Date.now() - start) / 1000);
+      const left = Math.max(0, 300 - gone), wait = Math.max(0, 30 - gone);
+      timer.textContent = left
+        ? `OTP valid: ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
+        : 'OTP expired. Tap Resend OTP.';
+      send.disabled = wait > 0;
+      send.textContent = wait ? `Resend OTP (${wait}s)` : 'Resend OTP';
+      if (!left) clearInterval(tick);
+    };
+    update();
+    tick = setInterval(update, 1000);
+  }
+  send.onclick = async () => {
+    if (await run({ action: 'send' }, send)) {
+      inp.value = ''; paint(); inp.focus();
+      startTimer();
+    }
+  };
   form.onsubmit = async e => {
     e.preventDefault();
     if (busy) return;
     busy = true; inp.readOnly = true; box.classList.remove('bad'); box.classList.add('wait');
     const ok = await run({ action: 'verify', otp: inp.value }, ver);
     box.classList.remove('wait');
+    const pause = ms => new Promise(r => setTimeout(r, ms));
+    inp.blur();
+    for (const c of cells) { // color boxes one by one
+      c.classList.add(ok ? 'g' : 'r');
+      await pause(120);
+    }
+    await pause(300);
+    box.classList.add(ok ? 'good' : 'no'); // then ✓ or ✕
     if (ok) {
-      box.classList.add('good'); inp.blur(); store('kIn', Date.now() + 12 * 3600 * 1000);
-      setTimeout(() => d.remove(), 1000);
+      store('kIn', Date.now() + 12 * 3600 * 1000);
+      setTimeout(() => d.remove(), 1100);
       return;
     }
-    box.classList.add('bad'); busy = false; inp.readOnly = false;
-    setTimeout(() => { inp.value = ''; box.classList.remove('bad'); paint(); inp.focus(); }, 700);
+    await pause(1100);
+    box.classList.remove('no');
+    cells.forEach(c => c.classList.remove('r'));
+    inp.value = ''; paint();
+    busy = false; inp.readOnly = false; inp.focus();
   };
 }
 if (!(load('kIn', 0) > Date.now())) showLock();
